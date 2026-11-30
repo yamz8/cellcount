@@ -6,7 +6,7 @@ import QtQuick.Layouts
 // Every shortcut, shown with ?.
 Rectangle {
     id: overlay
-    color: "#cc0e0e10"
+    color: Qt.alpha(theme.background, 0.8)
     Material.roundedScale: theme.radius
 
     signal close()
@@ -43,8 +43,8 @@ Rectangle {
         width: Math.min(parent.width - 48, grid.implicitWidth + 64)
         height: column.implicitHeight + 48
         radius: theme.radius
-        color: "#18181b"
-        border.color: Qt.rgba(1, 1, 1, 0.08)
+        color: theme.colors.lighter_background
+        border.color: Qt.alpha(theme.foreground, 0.12)
 
         ColumnLayout {
             id: column
@@ -54,7 +54,7 @@ Rectangle {
 
             Label {
                 text: qsTr("Keyboard shortcuts")
-                font.pixelSize: 18
+                font.pixelSize: theme.textSize + 6
                 font.bold: true
             }
 

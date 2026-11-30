@@ -26,6 +26,8 @@ class Backend : public QObject {
     Q_PROPERTY(int markerCount READ markerCount NOTIFY changed)
     Q_PROPERTY(int total READ total NOTIFY changed)
     Q_PROPERTY(double viability READ viability NOTIFY changed)
+    Q_PROPERTY(int liveClass READ liveClass WRITE setLiveClass NOTIFY changed)
+    Q_PROPERTY(int deadClass READ deadClass WRITE setDeadClass NOTIFY changed)
     Q_PROPERTY(QString liveName READ liveName NOTIFY changed)
     Q_PROPERTY(QString deadName READ deadName NOTIFY changed)
     Q_PROPERTY(QString roiShape READ roiShape NOTIFY changed)
@@ -37,12 +39,14 @@ class Backend : public QObject {
     Q_PROPERTY(int squares READ squares WRITE setSquares NOTIFY changed)
     Q_PROPERTY(double concentration READ concentration NOTIFY changed)
     Q_PROPERTY(bool dirty READ dirty NOTIFY changed)
+    Q_PROPERTY(bool savedToDisk READ savedToDisk NOTIFY changed)
     Q_PROPERTY(bool canUndo READ canUndo NOTIFY changed)
     Q_PROPERTY(bool canRedo READ canRedo NOTIFY changed)
     Q_PROPERTY(bool autoSuggest READ autoSuggest WRITE setAutoSuggest NOTIFY suggestionsChanged)
-    Q_PROPERTY(bool autoThreshold READ autoThreshold WRITE setAutoThreshold NOTIFY suggestionsChanged)
-    Q_PROPERTY(int threshold READ threshold WRITE setThreshold NOTIFY suggestionsChanged)
-    Q_PROPERTY(int minArea READ minArea WRITE setMinArea NOTIFY suggestionsChanged)
+    Q_PROPERTY(bool autoThreshold READ autoThreshold WRITE setAutoThreshold NOTIFY settingsChanged)
+    Q_PROPERTY(int threshold READ threshold WRITE setThreshold NOTIFY settingsChanged)
+    Q_PROPERTY(int minArea READ minArea WRITE setMinArea NOTIFY settingsChanged)
+    Q_PROPERTY(int maxArea READ maxArea WRITE setMaxArea NOTIFY settingsChanged)
     Q_PROPERTY(QString objects READ objects WRITE setObjects NOTIFY suggestionsChanged)
     Q_PROPERTY(bool foundDark READ foundDark NOTIFY suggestionsChanged)
     Q_PROPERTY(int suggestionCount READ suggestionCount NOTIFY suggestionsChanged)
@@ -64,6 +68,10 @@ public:
     int markerCount() const { return m_session.markers.size(); }
     int total() const { return m_session.total(); }
     double viability() const; // -1 when it doesn't apply
+    int liveClass() const { return m_session.liveClass; }
+    void setLiveClass(int index);
+    int deadClass() const { return m_session.deadClass; }
+    void setDeadClass(int index);
     QString liveName() const;
     QString deadName() const;
     QString roiShape() const { return m_session.roi.isSet() ? m_session.roi.shape : QString(); }
@@ -79,6 +87,7 @@ public:
     void setSquares(int value);
     double concentration() const; // -1 without squares
     bool dirty() const { return hasImage() && !(m_session == m_saved); }
+    bool savedToDisk() const { return m_savedToDisk; }
     bool canUndo() const { return !m_undo.isEmpty(); }
     bool canRedo() const { return !m_redo.isEmpty(); }
     bool autoSuggest() const { return m_autoSuggest; }
@@ -88,6 +97,8 @@ public:
     int threshold() const { return m_threshold; }
     void setThreshold(int value);
     int minArea() const { return m_minArea; }
+    int maxArea() const { return m_maxArea; }
+    void setMaxArea(int value);
     // Which objects to suggest: "auto", "dark" or "light".
     QString objects() const { return m_objects; }
     void setObjects(const QString &objects);
@@ -140,6 +151,7 @@ signals:
     void imageChanged();
     void changed();
     void suggestionsChanged();
+    void settingsChanged();
     void messageChanged();
     void statusReported(const QString &message);
 
@@ -157,9 +169,20 @@ private:
     Session m_session;
     Session m_saved;
     QString m_sessionPath;
-    QList<Session> m_undo, m_redo;
-    Session m_moveStart;
+    // Rejected suggestions are not part of the session, but a rejection is still
+    // one undo step, so the two travel together.
+    struct History {
+        Session session;
+        QList<QPointF> rejected;
+        bool operator==(const History &) const = default;
+    };
+    History capture() const;
+    void restore(const History &state);
+    void syncRejected();
+    QList<History> m_undo, m_redo;
+    History m_moveStart;
     bool m_moving = false;
+    bool m_savedToDisk = false;
     int m_currentClass = 0;
     QString m_roiDrawShape = "rect";
 
@@ -167,6 +190,7 @@ private:
     bool m_autoThreshold = true;
     int m_threshold = 128;
     int m_minArea = 12;
+    int m_maxArea = 0;
     QString m_objects = "auto";
     bool m_foundDark = true;
     int m_detectGeneration = 0;
@@ -174,6 +198,7 @@ private:
     QTimer m_detectDelay;
     QList<Blob> m_blobs;
     QSet<int> m_rejected;
+    QList<QPointF> m_rejectedPoints;
     QList<int> m_suggestions; // indices into m_blobs
 
     QString m_error;

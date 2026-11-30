@@ -43,6 +43,7 @@
   "No image open": "Intet billede åbent",
   "Unsaved changes": "Ikke-gemte ændringer",
   "Saved": "Gemt",
+  "Not saved yet": "Ikke gemt endnu",
   "Classes": "Klasser",
   "%1%": "%1 %",
   "Remove this class and its markers (Ctrl+Z restores them)": "Fjern denne klasse og dens markører (Ctrl+Z gendanner dem)",
@@ -122,5 +123,11 @@
   "Finding cells darker than the background": "Finder celler, der er mørkere end baggrunden",
   "Finding cells brighter than the background": "Finder celler, der er lysere end baggrunden",
   "Least contrast %1": "Mindste kontrast %1",
-  "Smallest cell (px²)": "Mindste celle (px²)"
+  "Smallest cell (px²)": "Mindste celle (px²)",
+  "Largest cell (px²)": "Største celle (px²)",
+  "0 uses the default, a tenth of the short side. A larger number finds bigger colonies.": "0 bruger standarden, en tiendedel af den korte side. Et større tal finder større kolonier.",
+  "Live class": "Levende klasse",
+  "Dead class": "Død klasse",
+  "None": "Ingen",
+  "%1 already exists, so nothing was written.": "%1 findes allerede, så intet blev skrevet."
 }

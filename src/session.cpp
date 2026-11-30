@@ -200,7 +200,10 @@ bool Session::fromJson(const QJsonObject &json, const QString &sessionDirectory,
         session.imageSize = stored.isEmpty() ? QSize() : stored;
     }
 
-    session.pixelsPerUm = json.value("pixelsPerUm").toDouble();
+    const QJsonValue scale = json.value("pixelsPerUm");
+    if (!scale.isUndefined() && !scale.isNull() && !scale.isDouble())
+        error("pixelsPerUm must be a number");
+    session.pixelsPerUm = scale.isDouble() ? scale.toDouble() : 0;
     if (session.pixelsPerUm < 0) {
         error("pixelsPerUm must not be negative");
         session.pixelsPerUm = 0;
@@ -224,18 +227,41 @@ bool Session::fromJson(const QJsonObject &json, const QString &sessionDirectory,
         session.classes << CountClass{name.isEmpty() ? QString("Class %1").arg(i + 1) : name, shape};
     }
 
-    const QJsonObject viability = json.value("viability").toObject();
-    session.liveClass = viability.value("live").toInt(-1);
-    session.deadClass = viability.value("dead").toInt(-1);
-    if (session.liveClass >= session.classes.size() || session.deadClass >= session.classes.size()) {
-        warning("Viability names a class that doesn't exist; viability is off");
-        session.liveClass = session.deadClass = -1;
+    // Omitted viability means the first two classes, as a new session does.
+    // An explicit -1 turns that side off; the window can point it elsewhere.
+    if (!json.contains("viability")) {
+        session.liveClass = session.classes.isEmpty() ? -1 : 0;
+        session.deadClass = session.classes.size() > 1 ? 1 : -1;
+    } else {
+        const QJsonObject viability = json.value("viability").toObject();
+        const QJsonValue live = viability.value("live"), dead = viability.value("dead");
+        if (!live.isDouble() || !dead.isDouble())
+            error("Viability's live and dead must be class numbers");
+        session.liveClass = live.toInt(-1);
+        session.deadClass = dead.toInt(-1);
+        if (session.liveClass >= session.classes.size()) {
+            warning("Viability's live class doesn't exist; that side is off");
+            session.liveClass = -1;
+        }
+        if (session.deadClass >= session.classes.size()) {
+            warning("Viability's dead class doesn't exist; that side is off");
+            session.deadClass = -1;
+        }
     }
 
     const QJsonObject hemocytometer = json.value("hemocytometer").toObject();
-    session.dilution = hemocytometer.value("dilution").toDouble(1);
-    session.squares = hemocytometer.value("squares").toInt(0);
-    session.squareVolumeMl = hemocytometer.value("squareVolumeMl").toDouble(1e-4);
+    const QJsonValue dilution = hemocytometer.value("dilution");
+    const QJsonValue squares = hemocytometer.value("squares");
+    const QJsonValue volume = hemocytometer.value("squareVolumeMl");
+    if (!dilution.isUndefined() && !dilution.isDouble())
+        error("The dilution factor must be a number");
+    if (!squares.isUndefined() && !squares.isDouble())
+        error("The number of squares must be a number");
+    if (!volume.isUndefined() && !volume.isDouble())
+        error("squareVolumeMl must be a number");
+    session.dilution = dilution.isDouble() ? dilution.toDouble() : 1;
+    session.squares = squares.isDouble() ? squares.toInt() : 0;
+    session.squareVolumeMl = volume.isDouble() ? volume.toDouble() : 1e-4;
     if (session.dilution <= 0)
         error("The dilution factor must be greater than 0");
     if (session.squares < 0)
@@ -263,7 +289,13 @@ bool Session::fromJson(const QJsonObject &json, const QString &sessionDirectory,
     int outside = 0;
     for (int i = 0; i < markers.size(); ++i) {
         const QJsonObject m = markers[i].toObject();
-        const Marker marker{m.value("x").toDouble(), m.value("y").toDouble(), m.value("class").toInt(-1)};
+        const QJsonValue x = m.value("x"), y = m.value("y"), cls = m.value("class");
+        // A quoted "412" used to land at the origin and pass check. Numbers only.
+        if (!x.isDouble() || !y.isDouble() || !cls.isDouble()) {
+            error(QString("Marker %1 must have numeric x, y and class").arg(i + 1));
+            continue;
+        }
+        const Marker marker{x.toDouble(), y.toDouble(), cls.toInt(-1)};
         if (marker.cls < 0 || marker.cls >= session.classes.size()) {
             error(QString("Marker %1 has class %2, which doesn't exist").arg(i + 1).arg(m.value("class").toVariant().toString()));
             continue;
@@ -359,7 +391,9 @@ QJsonObject Session::summaryJson() const {
     const auto counts = classCounts();
     QJsonArray list;
     for (int i = 0; i < classes.size(); ++i)
-        list << QJsonObject{{"class", i + 1},
+        // class matches the session file (0-based). number matches the CSV (1-based).
+        list << QJsonObject{{"class", i},
+                            {"number", i + 1},
                             {"name", classes[i].name},
                             {"count", counts[i]},
                             {"percent", jsonNumber(percent(i))},

@@ -43,6 +43,7 @@
   "No image open": "Kein Bild geöffnet",
   "Unsaved changes": "Ungespeicherte Änderungen",
   "Saved": "Gespeichert",
+  "Not saved yet": "Noch nicht gespeichert",
   "Classes": "Klassen",
   "%1%": "%1 %",
   "Remove this class and its markers (Ctrl+Z restores them)": "Diese Klasse und ihre Markierungen entfernen (Ctrl+Z stellt sie wieder her)",
@@ -122,5 +123,11 @@
   "Finding cells darker than the background": "Sucht Zellen, die dunkler als der Hintergrund sind",
   "Finding cells brighter than the background": "Sucht Zellen, die heller als der Hintergrund sind",
   "Least contrast %1": "Mindestkontrast %1",
-  "Smallest cell (px²)": "Kleinste Zelle (px²)"
+  "Smallest cell (px²)": "Kleinste Zelle (px²)",
+  "Largest cell (px²)": "Größte Zelle (px²)",
+  "0 uses the default, a tenth of the short side. A larger number finds bigger colonies.": "0 verwendet den Standard, ein Zehntel der kurzen Seite. Eine größere Zahl findet größere Kolonien.",
+  "Live class": "Lebend-Klasse",
+  "Dead class": "Tot-Klasse",
+  "None": "Keine",
+  "%1 already exists, so nothing was written.": "%1 existiert bereits, daher wurde nichts geschrieben."
 }

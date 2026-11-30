@@ -18,8 +18,9 @@ the keyboard, following the desktop theme and language.
   pixels per µm.
 - A hemocytometer helper: enter the dilution factor and the number of large
   squares counted to get cells/mL (total ÷ squares × dilution × 10⁴).
-- Auto-suggest finds round spots that stand out from their own surroundings, at
-  every size between the smallest and largest cell. It copes with uneven
+- Auto-suggest finds round spots that stand out from their own surroundings.
+  The largest cell it considers is a tenth of the image's short side, unless
+  you set a larger limit. It copes with uneven
   lighting, the grid of a hemocytometer, the rim of a plate, dim cells beside
   bright ones, and touching cells. It can look for darker or brighter cells:
   for trypan blue, suggest the brighter (live) cells, then the darker (dead)
@@ -59,6 +60,8 @@ cellcount open [image|session]          # the window
 cellcount check plate.tif.cellcount     # validate a session and its image
 cellcount summary plate.tif.cellcount   # counts, percentages, area, cells/mL
 cellcount detect plate.tif [--threshold N] [--min-area px] [--max-area px] [--polarity auto|dark|light]
+# --max-area 0 keeps the default (a tenth of the short side). A positive value
+# is the limit in pixels and may be larger than that default.
 cellcount export plate.tif.cellcount --csv markers.csv --summary-csv summary.csv --png annotated.png
 cellcount skill install                 # a short skill so coding agents can use cellcount
 ```
@@ -79,7 +82,7 @@ cellcount skill install                 # a short skill so coding agents can use
 }
 ```
 
-Coordinates are image pixels. The image path is stored relative to the session.
+Coordinates are image pixels, and they must be numbers. The image path is stored relative to the session. In `summary --json`, `class` is the same 0-based index; `number` is the 1-based column used in the markers CSV.
 
 ## Build
 

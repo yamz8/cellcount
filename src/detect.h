@@ -24,7 +24,7 @@ struct DetectOptions {
     // spot to count; below 0 picks one from the image's noise.
     int threshold = -1;
     int minArea = 12;
-    int maxArea = 0; // 0 means up to a tenth of the image's short side across
+    int maxArea = 0; // 0 means a tenth of the short side; a positive value is the limit, in pixels
     Polarity polarity = Auto;
 };
 

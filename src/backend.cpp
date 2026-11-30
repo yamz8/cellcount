@@ -45,9 +45,11 @@ Backend::Backend(Theme *theme, FilePicker *filePicker, QObject *parent)
         const DetectResult result = m_watcher.result();
         m_blobs = result.blobs;
         m_rejected.clear();
+        m_rejectedPoints.clear();
         if (m_autoThreshold)
             m_threshold = result.threshold;
         m_foundDark = result.dark;
+        emit settingsChanged();
         refilterSuggestions();
     });
     m_session = m_saved = Session::withDefaults({tr("Live"), tr("Dead"), tr("Colony")});
@@ -97,6 +99,26 @@ QString Backend::liveName() const {
 QString Backend::deadName() const {
     return m_session.deadClass >= 0 && m_session.deadClass < m_session.classes.size()
                ? m_session.classes[m_session.deadClass].name : QString();
+}
+
+void Backend::setLiveClass(int index) {
+    if (index < -1 || index >= m_session.classes.size() || index == m_session.liveClass)
+        return;
+    remember();
+    m_session.liveClass = index;
+    if (index >= 0 && index == m_session.deadClass)
+        m_session.deadClass = -1;
+    touch();
+}
+
+void Backend::setDeadClass(int index) {
+    if (index < -1 || index >= m_session.classes.size() || index == m_session.deadClass)
+        return;
+    remember();
+    m_session.deadClass = index;
+    if (index >= 0 && index == m_session.liveClass)
+        m_session.liveClass = -1;
+    touch();
 }
 
 void Backend::setRoiDrawShape(const QString &shape) {
@@ -217,7 +239,9 @@ bool Backend::openPath(const QString &path) {
     m_currentClass = 0;
     m_blobs.clear();
     m_rejected.clear();
+    m_rejectedPoints.clear();
     m_suggestions.clear();
+    m_savedToDisk = !sessionPath.isEmpty() && QFileInfo::exists(sessionPath);
     m_error.clear();
     m_status.clear();
     emit imageChanged();
@@ -239,6 +263,7 @@ bool Backend::save() {
         return false;
     }
     m_saved = m_session;
+    m_savedToDisk = true;
     report(tr("Saved %1").arg(QFileInfo(m_sessionPath).fileName()));
     emit changed();
     return true;
@@ -277,11 +302,21 @@ bool Backend::exportTo(const QString &path, const QString &what) {
 
     // The original image is never written to, even when asked to, and the
     // check comes first so a refused export leaves nothing half written.
-    for (const auto &output : outputs)
+    // Derived names (the summary and the PNG beside a chosen CSV) are refused
+    // too when they already exist: the dialog only confirmed the one path.
+    QStringList blocked;
+    for (const auto &output : outputs) {
         if (QFileInfo(output.second) == QFileInfo(m_session.imagePath)) {
             fail(tr("Exporting would overwrite the original image, so nothing was written."));
             return false;
         }
+        if (QFileInfo::exists(output.second) && QFileInfo(output.second) != QFileInfo(path))
+            blocked << QFileInfo(output.second).fileName();
+    }
+    if (!blocked.isEmpty()) {
+        fail(tr("%1 already exists, so nothing was written.").arg(blocked.join(", ")));
+        return false;
+    }
 
     QStringList written;
     for (const auto &[kind, output] : outputs) {
@@ -330,7 +365,7 @@ int Backend::markerAt(double x, double y, double radius) const {
 void Backend::beginMove(int index) {
     if (index < 0 || index >= m_session.markers.size())
         return;
-    m_moveStart = m_session;
+    m_moveStart = capture();
     m_moving = true;
 }
 
@@ -348,7 +383,7 @@ void Backend::endMove() {
         return;
     m_moving = false;
     // One undo step for the whole drag, and none for a click that didn't move.
-    if (m_moveStart == m_session)
+    if (m_moveStart == capture())
         return;
     m_undo << m_moveStart;
     m_redo.clear();
@@ -425,8 +460,11 @@ void Backend::acceptSuggestion(int index) {
 void Backend::rejectSuggestion(int index) {
     if (index < 0 || index >= m_suggestions.size())
         return;
-    m_rejected.insert(m_suggestions[index]);
-    refilterSuggestions();
+    remember();
+    const Blob &blob = m_blobs[m_suggestions[index]];
+    m_rejectedPoints << QPointF(blob.x, blob.y);
+    syncRejected();
+    touch();
 }
 
 void Backend::acceptAllSuggestions() {
@@ -481,11 +519,16 @@ void Backend::removeClass(int index) {
         kept << marker;
     }
     m_session.markers = kept;
-    auto shift = [index](int &cls) { cls = cls == index ? -1 : cls > index ? cls - 1 : cls; };
+    // Dropping the live class turns that side off. The other side stays, so
+    // viability can be pointed at a remaining class instead of disappearing.
+    auto shift = [index](int &cls) {
+        if (cls == index)
+            cls = -1;
+        else if (cls > index)
+            --cls;
+    };
     shift(m_session.liveClass);
     shift(m_session.deadClass);
-    if (m_session.liveClass < 0 || m_session.deadClass < 0)
-        m_session.liveClass = m_session.deadClass = -1;
     if (m_currentClass > index)
         --m_currentClass;
     m_currentClass = std::min(m_currentClass, int(m_session.classes.size()) - 1);
@@ -496,8 +539,8 @@ void Backend::undo() {
     endMove();
     if (m_undo.isEmpty())
         return;
-    m_redo << m_session;
-    m_session = m_undo.takeLast();
+    m_redo << capture();
+    restore(m_undo.takeLast());
     m_currentClass = std::min(m_currentClass, int(m_session.classes.size()) - 1);
     touch();
 }
@@ -506,8 +549,8 @@ void Backend::redo() {
     endMove();
     if (m_redo.isEmpty())
         return;
-    m_undo << m_session;
-    m_session = m_redo.takeLast();
+    m_undo << capture();
+    restore(m_redo.takeLast());
     m_currentClass = std::min(m_currentClass, int(m_session.classes.size()) - 1);
     touch();
 }
@@ -519,9 +562,29 @@ void Backend::clearError() {
     emit messageChanged();
 }
 
+Backend::History Backend::capture() const { return {m_session, m_rejectedPoints}; }
+
+void Backend::restore(const History &state) {
+    m_session = state.session;
+    m_rejectedPoints = state.rejected;
+    syncRejected();
+}
+
+void Backend::syncRejected() {
+    m_rejected.clear();
+    for (int i = 0; i < m_blobs.size(); ++i) {
+        for (const QPointF &point : m_rejectedPoints) {
+            if (distanceSquared(point.x(), point.y(), m_blobs[i].x, m_blobs[i].y) <= 1) {
+                m_rejected.insert(i);
+                break;
+            }
+        }
+    }
+}
+
 void Backend::remember() {
     endMove();
-    m_undo << m_session;
+    m_undo << capture();
     if (m_undo.size() > undoLimit)
         m_undo.removeFirst();
     m_redo.clear();
@@ -562,8 +625,11 @@ void Backend::setAutoThreshold(bool on) {
     if (on == m_autoThreshold)
         return;
     m_autoThreshold = on;
-    emit suggestionsChanged();
-    if (m_autoSuggest)
+    emit settingsChanged();
+    // Turning it off keeps the suggestions already found. The number on the
+    // slider is only the middle size's threshold, so re-running now would
+    // change the count without the user moving anything.
+    if (on && m_autoSuggest)
         m_detectDelay.start();
 }
 
@@ -573,7 +639,7 @@ void Backend::setThreshold(int value) {
         return;
     m_threshold = value;
     m_autoThreshold = false;
-    emit suggestionsChanged();
+    emit settingsChanged();
     if (m_autoSuggest)
         m_detectDelay.start();
 }
@@ -587,12 +653,22 @@ void Backend::setObjects(const QString &objects) {
         detect();
 }
 
+void Backend::setMaxArea(int value) {
+    value = std::max(0, value);
+    if (value == m_maxArea)
+        return;
+    m_maxArea = value;
+    emit settingsChanged();
+    if (m_autoSuggest)
+        m_detectDelay.start();
+}
+
 void Backend::setMinArea(int value) {
     value = std::max(1, value);
     if (value == m_minArea)
         return;
     m_minArea = value;
-    emit suggestionsChanged();
+    emit settingsChanged();
     if (m_autoSuggest)
         m_detectDelay.start();
 }
@@ -606,12 +682,10 @@ void Backend::detect() {
     DetectOptions options;
     options.threshold = m_autoThreshold ? -1 : m_threshold;
     options.minArea = m_minArea;
+    options.maxArea = m_maxArea;
     options.polarity = m_objects == "dark" ? DetectOptions::Dark
                      : m_objects == "light" ? DetectOptions::Light
                                             : DetectOptions::Auto;
-    // Anything bigger than a twentieth of the image is a smear or the
-    // background, not one cell or colony.
-    options.maxArea = int(qint64(m_image.width()) * m_image.height() / 20);
     m_watcher.setProperty("generation", m_detectGeneration);
     m_watcher.setFuture(QtConcurrent::run([image = m_image, options] { return detectBlobs(image, options); }));
     emit suggestionsChanged();
