@@ -425,9 +425,11 @@ DetectResult detectBlobs(const QImage &image, const DetectOptions &options) {
     // of large cells is found as well, and much sooner.
     Plane original = toPlane(image);
     double minRadius = std::max(1.5, std::sqrt(std::max(1, options.minArea) / M_PI));
-    double maxRadius = std::min(original.width, original.height) / 10.0;
-    if (options.maxArea > 0)
-        maxRadius = std::min(maxRadius, std::sqrt(options.maxArea / M_PI));
+    // 0 keeps the default, a tenth of the short side. A positive max area is
+    // the limit the caller asked for, even when that is larger than the default,
+    // so a colony that fills the frame can still be found.
+    double maxRadius = options.maxArea > 0 ? std::sqrt(options.maxArea / M_PI)
+                                           : std::min(original.width, original.height) / 10.0;
     int reduced = 1;
     while (minRadius / 2 >= 3 && std::min(original.width, original.height) >= 256) {
         original = halve(original);

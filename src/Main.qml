@@ -12,11 +12,18 @@ ApplicationWindow {
     minimumHeight: 540
     visible: true
     title: backend.hasImage ? (backend.dirty ? "● " : "") + backend.fileName + " — Cellcount" : "Cellcount"
-    color: "#0e0e10"
+    color: theme.background
+    font.pixelSize: theme.textSize
 
-    Material.theme: Material.Dark
+    Material.theme: theme.light ? Material.Light : Material.Dark
     Material.accent: theme.accent
+    Material.background: theme.background
+    Material.foreground: theme.foreground
     Material.roundedScale: theme.radius
+
+    // Offsets from Omarchy's 12 px text size, so the current sizes stay put
+    // at the default and grow when Setup > text size does.
+    function px(offset) { return theme.textSize + offset }
 
     property bool helpVisible: false
     property bool roiMode: false
@@ -127,7 +134,7 @@ ApplicationWindow {
                     id: canvas
                     anchors.fill: parent
                     source: backend
-                    background: "#141417"
+                    background: theme.colors.lighter_background
                     // The image itself never mirrors.
                     LayoutMirroring.enabled: false
                 }
@@ -244,7 +251,7 @@ ApplicationWindow {
                     Label {
                         Layout.alignment: Qt.AlignHCenter
                         text: qsTr("Count cells and colonies by clicking")
-                        font.pixelSize: 22
+                        font.pixelSize: win.px(10)
                     }
                     Label {
                         Layout.alignment: Qt.AlignHCenter
@@ -261,7 +268,7 @@ ApplicationWindow {
                         Layout.alignment: Qt.AlignHCenter
                         text: qsTr("Ctrl+O to open · ? for every shortcut")
                         opacity: 0.45
-                        font.pixelSize: 12
+                        font.pixelSize: win.px(0)
                     }
                 }
 
@@ -271,16 +278,20 @@ ApplicationWindow {
                     anchors.horizontalCenter: parent.horizontalCenter
                     anchors.topMargin: 14
                     visible: hint.text !== ""
-                    width: hint.implicitWidth + 28
                     height: hint.implicitHeight + 14
                     radius: theme.radius
-                    color: "#e6141417"
-                    border.color: Qt.rgba(1, 1, 1, 0.08)
+                    color: theme.colors.lighter_background
+                    border.color: Qt.alpha(theme.foreground, 0.12)
+                    // Long translations wrap instead of running off the stage.
+                    width: Math.min(hint.implicitWidth + 28, parent.width - 28)
 
                     Label {
                         id: hint
                         anchors.centerIn: parent
-                        font.pixelSize: 13
+                        width: Math.min(implicitWidth, parent.parent.width - 56)
+                        wrapMode: Text.Wrap
+                        horizontalAlignment: Text.AlignHCenter
+                        font.pixelSize: win.px(1)
                         text: win.roiMode
                               ? (backend.roiDrawShape === "circle"
                                  ? qsTr("Drag from the center to draw a circular region · Esc cancels")
@@ -314,6 +325,7 @@ ApplicationWindow {
                             Layout.fillWidth: true
                             text: backend.error
                             wrapMode: Text.Wrap
+                            color: "white"
                         }
                         ToolButton {
                             text: "✕"
@@ -329,7 +341,7 @@ ApplicationWindow {
                     anchors.margins: 12
                     visible: backend.hasImage
                     opacity: 0.55
-                    font.pixelSize: 12
+                    font.pixelSize: win.px(0)
                     text: qsTr("%1 × %2 px · %3% · ? shortcuts")
                           .arg(backend.imageSize.width).arg(backend.imageSize.height)
                           .arg(win.num(canvas.zoom * 100, 0))
@@ -343,8 +355,8 @@ ApplicationWindow {
                     width: toastLabel.implicitWidth + 28
                     height: toastLabel.implicitHeight + 14
                     radius: theme.radius
-                    color: "#e6141417"
-                    border.color: Qt.rgba(1, 1, 1, 0.08)
+                    color: theme.colors.lighter_background
+                    border.color: Qt.alpha(theme.foreground, 0.12)
                     opacity: 0
                     Behavior on opacity { NumberAnimation { duration: 200 } }
 
@@ -392,16 +404,35 @@ ApplicationWindow {
         modal: true
         width: Math.min(460, win.width - 48)
         title: qsTr("Save your counts?")
-        Material.theme: Material.Dark
-        Material.background: "#18181b"
+        Material.theme: theme.light ? Material.Light : Material.Dark
+        Material.background: theme.colors.lighter_background
+        Material.foreground: theme.foreground
         background: Rectangle {
-            color: "#18181b"
+            color: theme.colors.lighter_background
             radius: theme.radius
-            border.color: Qt.rgba(1, 1, 1, 0.1)
+            border.color: Qt.alpha(theme.foreground, 0.12)
         }
         Overlay.modal: Rectangle { color: "#99000000" }
-        standardButtons: Dialog.Save | Dialog.Discard | Dialog.Cancel
+        standardButtons: Dialog.NoButton
         Material.roundedScale: theme.radius
+        footer: DialogButtonBox {
+            Material.foreground: theme.foreground
+            Button {
+                text: qsTr("Save")
+                DialogButtonBox.buttonRole: DialogButtonBox.AcceptRole
+                Material.roundedScale: theme.radius
+            }
+            Button {
+                text: qsTr("Close without Saving")
+                DialogButtonBox.buttonRole: DialogButtonBox.DestructiveRole
+                Material.roundedScale: theme.radius
+            }
+            Button {
+                text: qsTr("Cancel")
+                DialogButtonBox.buttonRole: DialogButtonBox.RejectRole
+                Material.roundedScale: theme.radius
+            }
+        }
 
         Label {
             width: unsavedDialog.availableWidth

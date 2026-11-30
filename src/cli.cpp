@@ -139,7 +139,7 @@ int detect(const QStringList &arguments) {
     command.parser.addOption({"threshold", "Least contrast with the surroundings, in gray levels 0–255 "
                                            "(default: from the image's noise)", "N"});
     command.parser.addOption({"min-area", "Smallest cell in pixels (default: 12)", "px", "12"});
-    command.parser.addOption({"max-area", "Largest cell in pixels (default: a tenth of the short side across)", "px", "0"});
+    command.parser.addOption({"max-area", "Largest cell in pixels (0: a tenth of the short side; a positive value replaces that)", "px", "0"});
     command.parser.addOption({"polarity", "auto, dark (dark objects) or light (bright objects)", "mode", "auto"});
     command.json();
     command.parser.process(arguments);
@@ -161,7 +161,7 @@ int detect(const QStringList &arguments) {
         return fail("--min-area must be a whole number of at least 1.");
     options.maxArea = command.parser.value("max-area").toInt(&ok);
     if (!ok || options.maxArea < 0)
-        return fail("--max-area must be a whole number, or 0 for no limit.");
+        return fail("--max-area must be a whole number, or 0 for the default (a tenth of the short side).");
     const QString polarity = command.parser.value("polarity");
     if (polarity == "dark")
         options.polarity = DetectOptions::Dark;
@@ -233,7 +233,8 @@ int exportSession(const QStringList &arguments) {
         QByteArray png;
         QBuffer buffer(&png);
         buffer.open(QIODevice::WriteOnly);
-        renderAnnotated(image, session, currentAccent()).save(&buffer, "PNG");
+        if (!renderAnnotated(image, session, currentAccent()).save(&buffer, "PNG") || png.isEmpty())
+            return fail("Could not encode the annotated image.");
         if (write("png", png))
             return 1;
     }

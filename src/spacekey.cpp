@@ -13,6 +13,18 @@ bool typingText() {
     QCoreApplication::sendEvent(focus, &query);
     return query.value(Qt::ImEnabled).toBool();
 }
+
+// A dialog or menu wants Space for its focused button. Those are overlays, not
+// their own windows, so the filter would otherwise toggle auto-suggest.
+bool popupFocused() {
+    for (QObject *object = QGuiApplication::focusObject(); object; object = object->parent()) {
+        const QString name = QString::fromLatin1(object->metaObject()->className());
+        if (name.contains(QLatin1String("Dialog")) || name.contains(QLatin1String("Popup")) ||
+            name.contains(QLatin1String("Menu")))
+            return true;
+    }
+    return false;
+}
 } // namespace
 
 bool SpaceKey::eventFilter(QObject *watched, QEvent *event) {
@@ -23,7 +35,7 @@ bool SpaceKey::eventFilter(QObject *watched, QEvent *event) {
     // react only at the window, and only to a bare Space.
     if (key->key() != Qt::Key_Space || key->modifiers() != Qt::NoModifier || !watched->isWindowType())
         return QObject::eventFilter(watched, event);
-    if (typingText() && !m_held)
+    if ((typingText() || popupFocused()) && !m_held)
         return false;
     if (key->isAutoRepeat())
         return true;

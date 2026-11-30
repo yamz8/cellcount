@@ -11,7 +11,7 @@ Button {
 
     focusPolicy: Qt.NoFocus
     Material.roundedScale: theme.radius
-    Material.foreground: primary ? theme.accentForeground : checked ? theme.accent : "#e8e8ea"
+    Material.foreground: primary ? theme.accentForeground : checked ? theme.accent : theme.foreground
 
     background: Rectangle {
         implicitWidth: 64
@@ -20,7 +20,7 @@ Button {
         height: 36
         radius: theme.radius
         color: button.primary ? (button.down ? Qt.darker(theme.accent, 1.15) : button.hovered ? Qt.lighter(theme.accent, 1.08) : theme.accent)
-                              : Qt.rgba(1, 1, 1, button.down ? 0.2 : button.checked ? 0.14 : button.hovered ? 0.1 : 0.06)
-        border.color: button.checked && !button.primary ? Qt.rgba(1, 1, 1, 0.12) : "transparent"
+                              : Qt.alpha(theme.foreground, button.down ? 0.2 : button.checked ? 0.14 : button.hovered ? 0.1 : 0.06)
+        border.color: button.checked && !button.primary ? Qt.alpha(theme.foreground, 0.2) : "transparent"
     }
 }

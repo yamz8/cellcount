@@ -3,12 +3,24 @@
 #include <QDirIterator>
 #include <QElapsedTimer>
 #include <QFile>
+#include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QLocalServer>
+#include <QLocalSocket>
+#include <QQmlApplicationEngine>
+#include <QQmlContext>
+#include <QQuickStyle>
+#include <QQuickWindow>
+#include <QRegularExpression>
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QtTest>
 #include <cmath>
+
+#include "canvas.h"
+#include "markericon.h"
+#include "spacekey.h"
 
 #include "backend.h"
 #include "detect.h"
@@ -590,10 +602,40 @@ private slots:
         QVERIFY(QFile::setPermissions(command, QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner));
         write(response, "{\"int\":0}");
 
-        Theme theme(dir.path(), nullptr, command);
+        const QString socketPath = dir.filePath("hypr.sock");
+        QLocalServer::removeServer(socketPath);
+        QLocalServer server;
+        QVERIFY(server.listen(socketPath));
+
+        Theme theme(dir.path(), nullptr, command, socketPath);
         QCOMPARE(theme.radius(), 0);
+        QVERIFY(server.waitForNewConnection(2000));
         write(response, "{\"int\":6}");
+        QLocalSocket *connection = server.nextPendingConnection();
+        QVERIFY(connection);
+        connection->write("configreloaded>>\n");
+        QVERIFY(connection->waitForBytesWritten(1000));
         QTRY_COMPARE(theme.radius(), 6);
+    }
+
+    void themeReadsBareAccentAndLightMode()
+    {
+        QTemporaryDir dir;
+        QDir(dir.path()).mkpath("theme");
+        write(dir.path() + "/theme/colors.toml", "mode = light\naccent = #112233 # comment\nbackground = \"#fff8f0\"\n");
+        Theme theme(dir.path());
+        QCOMPARE(theme.accent().toLower(), QString("#112233"));
+        QCOMPARE(theme.background().toLower(), QString("#fff8f0"));
+        QVERIFY(theme.light());
+    }
+
+    void themeReadsTextSize()
+    {
+        QTemporaryDir dir;
+        const QString shell = dir.filePath("shell.toml");
+        write(shell, "[font]\nbase-size = 18\n");
+        Theme theme(dir.path(), nullptr, {}, {}, shell);
+        QCOMPARE(theme.textSize(), 18);
     }
 
     void translatorFallsBackToEnglish()
@@ -654,6 +696,211 @@ private slots:
             ++catalogs;
         }
         QVERIFY(catalogs >= 3);
+        // Every shipped catalog translates every English key, so a new string
+        // cannot land in one language only.
+        for (const QString &key : plurals.keys()) {
+            QDirIterator again(":/i18n");
+            while (again.hasNext()) {
+                QFile file(again.next());
+                QVERIFY(file.open(QIODevice::ReadOnly));
+                const QJsonObject catalog = QJsonDocument::fromJson(file.readAll()).object();
+                QVERIFY2(catalog.contains(key), qPrintable(file.fileName() + " is missing " + key));
+            }
+        }
+    }
+
+    void catalogsCoverEverySourceString()
+    {
+        QStringList files;
+        QDir source(QStringLiteral(CELLCOUNT_SOURCE_DIR) + "/src");
+        for (const QString &name : source.entryList({"*.qml", "*.cpp"}))
+            files << source.filePath(name);
+        const QRegularExpression call(QStringLiteral("(?:qsTr|QObject::tr|\\btr)\\(\\s*((?:\"(?:\\\\.|[^\"\\\\])*\"\\s*)+)"));
+        const QRegularExpression literal(QStringLiteral("\"((?:\\\\.|[^\"\\\\])*)\""));
+        QStringList missing;
+        QFile danish(QStringLiteral(CELLCOUNT_SOURCE_DIR) + "/src/i18n/da.json");
+        QFile german(QStringLiteral(CELLCOUNT_SOURCE_DIR) + "/src/i18n/de.json");
+        QVERIFY(danish.open(QIODevice::ReadOnly));
+        QVERIFY(german.open(QIODevice::ReadOnly));
+        const QJsonObject da = QJsonDocument::fromJson(danish.readAll()).object();
+        const QJsonObject de = QJsonDocument::fromJson(german.readAll()).object();
+        for (const QString &path : files) {
+            QFile file(path);
+            QVERIFY(file.open(QIODevice::ReadOnly));
+            const QString text = QString::fromUtf8(file.readAll());
+            auto matcher = call.globalMatch(text);
+            while (matcher.hasNext()) {
+                const QString chunk = matcher.next().captured(1);
+                QString sourceText;
+                auto parts = literal.globalMatch(chunk);
+                while (parts.hasNext()) {
+                    const QByteArray raw = '"' + parts.next().captured(1).toUtf8() + '"';
+                    sourceText += QJsonDocument::fromJson("[" + raw + "]").array().at(0).toString();
+                }
+                if (!da.contains(sourceText))
+                    missing << "da " + sourceText;
+                if (!de.contains(sourceText))
+                    missing << "de " + sourceText;
+            }
+        }
+        QVERIFY2(missing.isEmpty(), qPrintable(missing.join("\n")));
+    }
+
+    void quotedCoordinatesAreRejected()
+    {
+        QJsonObject json{{"cellcount", 1},
+                         {"image", "x.png"},
+                         {"classes", QJsonArray{QJsonObject{{"name", "Live"}, {"shape", "circle"}}}},
+                         {"markers", QJsonArray{QJsonObject{{"x", "412"}, {"y", 10}, {"class", 0}}}}};
+        QList<Problem> problems;
+        QVERIFY(!Session::fromJson(json, "/tmp", nullptr, &problems));
+        QStringList messages;
+        for (const auto &problem : problems)
+            messages << problem.message;
+        QVERIFY2(messages.join("|").contains("numeric"), qPrintable(messages.join("|")));
+    }
+
+    void omittedViabilityUsesTheFirstTwoClasses()
+    {
+        QJsonObject json{{"cellcount", 1},
+                         {"image", "x.png"},
+                         {"classes", QJsonArray{QJsonObject{{"name", "Live"}, {"shape", "circle"}},
+                                                QJsonObject{{"name", "Dead"}, {"shape", "square"}}}}};
+        Session session;
+        QVERIFY(Session::fromJson(json, "/tmp", &session, nullptr));
+        QCOMPARE(session.liveClass, 0);
+        QCOMPARE(session.deadClass, 1);
+    }
+
+    void removingOneViabilityClassLeavesTheOther()
+    {
+        QTemporaryDir dir;
+        Backend backend;
+        QVERIFY(backend.openPath(writeField(dir)));
+        QCOMPARE(backend.liveClass(), 0);
+        QCOMPARE(backend.deadClass(), 1);
+        backend.removeClass(0);
+        QCOMPARE(backend.liveClass(), -1);
+        QCOMPARE(backend.deadClass(), 0);
+        backend.setLiveClass(1);
+        QCOMPARE(backend.liveClass(), 1);
+        backend.addMarker(8, 8);
+        backend.setCurrentClass(1);
+        backend.addMarker(12, 12);
+        QVERIFY(backend.viability() >= 0);
+    }
+
+    void newImageIsNotReportedSaved()
+    {
+        QTemporaryDir dir;
+        Backend backend;
+        QVERIFY(backend.openPath(writeField(dir)));
+        QVERIFY(!backend.savedToDisk());
+        QVERIFY(!backend.dirty());
+        backend.addMarker(4, 4);
+        QVERIFY(backend.save());
+        QVERIFY(backend.savedToDisk());
+        QVERIFY(!backend.dirty());
+    }
+
+    void rejectingASuggestionUndoes()
+    {
+        QTemporaryDir dir;
+        Backend backend;
+        QVERIFY(backend.openPath(writeField(dir)));
+        backend.setAutoSuggest(true);
+        QTRY_VERIFY(backend.suggestionCount() > 0 && !backend.detecting());
+        const int offered = backend.suggestionCount();
+        backend.rejectSuggestion(0);
+        QCOMPARE(backend.suggestionCount(), offered - 1);
+        backend.undo();
+        QCOMPARE(backend.suggestionCount(), offered);
+    }
+
+    void explicitMaxAreaFindsALargeColony()
+    {
+        QImage image(200, 200, QImage::Format_Grayscale8);
+        image.fill(230);
+        QPainter painter(&image);
+        painter.setPen(Qt::NoPen);
+        painter.setBrush(Qt::black);
+        painter.drawEllipse(QPointF(100, 100), 40, 40);
+        painter.end();
+        QCOMPARE(detectBlobs(image, {}).blobs.size(), 0);
+        DetectOptions options;
+        options.maxArea = 8000;
+        QCOMPARE(detectBlobs(image, options).blobs.size(), 1);
+    }
+
+    void derivedExportRefusesAnExistingFile()
+    {
+        QTemporaryDir dir;
+        const QString image = writeField(dir);
+        Backend backend;
+        QVERIFY(backend.openPath(image));
+        backend.addMarker(10, 10);
+        const QString existing = dir.filePath("out.png");
+        QVERIFY(QImage(8, 8, QImage::Format_RGB32).save(existing));
+        QVERIFY(!backend.exportTo(dir.filePath("out.csv"), "all"));
+        QVERIFY(backend.error().contains("out.png"));
+        QVERIFY(!QFileInfo::exists(dir.filePath("out-markers.csv")));
+        QCOMPARE(QImage(existing).size(), QSize(8, 8));
+    }
+
+    void summaryClassIndexMatchesTheSession()
+    {
+        Session session = Session::withDefaults({"Live"});
+        session.markers << Marker{1, 1, 0};
+        QCOMPARE(session.summaryJson().value("classes").toArray().at(0).toObject().value("class").toInt(), 0);
+        QCOMPARE(session.summaryJson().value("classes").toArray().at(0).toObject().value("number").toInt(), 1);
+    }
+
+    void windowOpensAndLeavesUntouchedNumbersAlone()
+    {
+        QTemporaryDir dir;
+        const QString language = dir.filePath("language");
+        write(language, "en\n");
+        Translator translator(language, ":/i18n");
+        QGuiApplication::instance()->installTranslator(&translator);
+        Theme theme(dir.path());
+        Backend backend(&theme);
+        backend.setDilution(1.23456);
+        SpaceKey space;
+        qmlRegisterType<CountCanvas>("Cellcount", 1, 0, "CountCanvas");
+        qmlRegisterType<MarkerIcon>("Cellcount", 1, 0, "MarkerIcon");
+        QQuickStyle::setStyle("Material");
+
+        QQmlApplicationEngine engine;
+        QStringList warnings;
+        connect(&engine, &QQmlEngine::warnings, &engine, [&](const QList<QQmlError> &errors) {
+            for (const auto &error : errors)
+                if (!error.description().contains("layoutDirection"))
+                    warnings << error.toString();
+        });
+        engine.rootContext()->setContextProperty("translator", &translator);
+        engine.rootContext()->setContextProperty("theme", &theme);
+        engine.rootContext()->setContextProperty("backend", &backend);
+        engine.rootContext()->setContextProperty("spaceKey", &space);
+        engine.load(QUrl("qrc:/Main.qml"));
+        QVERIFY(!engine.rootObjects().isEmpty());
+        QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join("\n")));
+
+        QVERIFY(backend.openPath(writeField(dir)));
+        auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+        QVERIFY(window);
+        auto *saveState = window->findChild<QObject *>("saveState");
+        QVERIFY(saveState);
+        QCOMPARE(saveState->property("text").toString(), QString("Not saved yet"));
+
+        backend.setDilution(1.23456);
+        auto *field = window->findChild<QObject *>("dilutionField");
+        QVERIFY(field);
+        field->setProperty("focus", true);
+        QTest::qWait(30);
+        field->setProperty("focus", false);
+        QTest::qWait(30);
+        QCOMPARE(backend.dilution(), 1.23456);
+        QGuiApplication::instance()->removeTranslator(&translator);
     }
 
 private:
